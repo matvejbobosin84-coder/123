@@ -1170,7 +1170,7 @@ index 0000000..a34d22d
 +	}
 +}
 diff --git a/workspace/all/minarch/minarch.c b/workspace/all/minarch/minarch.c
-index 997b0af..8d21115 100644
+index 997b0af..c2b1b9a 100644
 --- a/workspace/all/minarch/minarch.c
 +++ b/workspace/all/minarch/minarch.c
 @@ -1836,9 +1836,10 @@ static void OptionList_init(const struct retro_core_option_definition *defs) {
@@ -1186,7 +1186,63 @@ index 997b0af..8d21115 100644
  
  				item->full = calloc(len, sizeof(char));
  				strncpy(item->full, item->desc, len);
-@@ -4850,9 +4851,10 @@ static int OptionCheats_openMenu(MenuList* list, int i) {
+@@ -2062,6 +2063,15 @@ static int setFastForward(int enable) {
+ }
+ 
+ uint32_t buttons = 0; // RETRO_DEVICE_ID_JOYPAD_* buttons
++uint32_t buttons2 = 0; // buttons of the external pad when it plays as the second player
++// the platform can report the built-in pad and the external pad separately (weak: other platforms do not have it)
++extern uint32_t PLAT_getInternalButtons(void) __attribute__((weak));
++extern uint32_t PLAT_getExternalButtons(void) __attribute__((weak));
++static int coop_mode = -1; // 1 = external pad is player 2 (create .userdata/shared/coop-off to switch it off)
++static int Coop_enabled(void) {
++	if (coop_mode<0) coop_mode = (PLAT_getExternalButtons && PLAT_getInternalButtons && access(SHARED_USERDATA_PATH "/coop-off", F_OK)!=0 && access(SHARED_USERDATA_PATH "/coop-off.txt", F_OK)!=0) ? 1 : 0;
++	return coop_mode;
++}
+ int16_t analogs[16] = {0};
+ static int ignore_menu = 0;
+ static void input_poll_callback(void) {
+@@ -2166,6 +2176,10 @@ static void input_poll_callback(void) {
+ 	// TODO: the shortcuts loop above should also contribute to the array
+ 	
+ 	buttons = 0;
++	buttons2 = 0;
++	int coop = Coop_enabled();
++	uint32_t int_mask = coop ? PLAT_getInternalButtons() : 0;
++	uint32_t ext_mask = coop ? PLAT_getExternalButtons() : 0;
+ 	analogs[0] = pad.laxis.x;
+ 	analogs[1] = pad.laxis.y; //pad.laxis.y;
+ 	analogs[2] = pad.raxis.x; //pad.raxis.x;
+@@ -2179,7 +2193,8 @@ static void input_poll_callback(void) {
+ 		int btn = 1 << mapping->local;
+ 		int btn_retro = 1 << mapping->retro;
+ 		if (btn==BTN_NONE) continue; // present buttons can still be unbound
+-		if (PAD_isPressed(btn) && (!mapping->mod || PAD_isPressed(BTN_MENU))) {
++		if (coop && !mapping->mod && (ext_mask & btn)) buttons2 |= 1 << mapping->retro; // external pad = player 2
++		if ((coop ? ((int_mask & btn)!=0) : PAD_isPressed(btn)) && (!mapping->mod || PAD_isPressed(BTN_MENU))) {
+ 			buttons |= 1 << mapping->retro;
+ 			if (mapping->mod) ignore_menu = 1;
+ 			analogs[12] = btn_retro==BTN_L2 ? 0x7fff : 0;
+@@ -2207,6 +2222,10 @@ static int16_t input_state_callback(unsigned port, unsigned device, unsigned ind
+ 		if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return buttons;
+ 		return (buttons >> id) & 1;
+ 	}
++	if (device == RETRO_DEVICE_JOYPAD && index == 0 && Coop_enabled() && port == (playAsPlayer==0 ? 1 : 0)) {
++		if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return buttons2;
++		return (buttons2 >> id) & 1;
++	}
+ 	if (port == playAsPlayer && device == RETRO_DEVICE_ANALOG && index<2){
+ 	//	LOG_info("Returned analog <2 %d\n", analogs[index*2+id]);
+ 		return analogs[index*2+id];
+@@ -4040,6 +4059,7 @@ void Core_load(void) {
+ 
+ 	// FIX: some cores need configure a default controller.
+ 	core.set_controller_port_device(0, RETRO_DEVICE_JOYPAD); // set a default, may update after loading configs
++	if (Coop_enabled()) core.set_controller_port_device(1, RETRO_DEVICE_JOYPAD); // second player (external pad)
+ 
+ 	core.fps = av_info.timing.fps;
+ 	core.sample_rate = av_info.timing.sample_rate;
+@@ -4850,9 +4870,10 @@ static int OptionCheats_openMenu(MenuList* list, int i) {
  			strcpy(item->name, cheat->name);
  
  			if(cheat->info) {
@@ -1199,7 +1255,7 @@ index 997b0af..8d21115 100644
  				GFX_wrapText(font.tiny, item->desc, DEVICE_WIDTH - SCALE1(2*PADDING), 2);
  			}
  
-@@ -4919,6 +4921,97 @@ static void OptionSaveChanges_updateDesc(void) {
+@@ -4919,6 +4940,97 @@ static void OptionSaveChanges_updateDesc(void) {
  
  #define OPTION_PADDING 8
  
@@ -1297,7 +1353,7 @@ index 997b0af..8d21115 100644
  static int Menu_options(MenuList* list) {
  	MenuItem* items = list->items;
  	int type = list->type;
-@@ -5086,206 +5179,16 @@ static int Menu_options(MenuList* list) {
+@@ -5086,206 +5198,16 @@ static int Menu_options(MenuList* list) {
  		if (defer_menu && (PAD_justReleased(BTN_MENU) || PAD_justReleasedShort(BTN_MENU))) defer_menu = false;
  		
  		if (dirty) {
@@ -1508,7 +1564,7 @@ index 997b0af..8d21115 100644
  			}
  			
  			if (!desc && list->desc) desc = list->desc;
-@@ -5295,7 +5198,7 @@ static int Menu_options(MenuList* list) {
+@@ -5295,7 +5217,7 @@ static int Menu_options(MenuList* list) {
  				GFX_sizeText(font.tiny, desc, SCALE1(12), &w,&h);
  				GFX_blitText(font.tiny, desc, SCALE1(12), COLOR_WHITE, screen, &(SDL_Rect){
  					(screen->w - w) / 2,
@@ -1517,7 +1573,7 @@ index 997b0af..8d21115 100644
  					w,h
  				});
  			}
-@@ -5446,6 +5349,197 @@ static int getAlias(char* path, char* alias) {
+@@ -5446,6 +5368,197 @@ static int getAlias(char* path, char* alias) {
  	return 0;
  }
  
@@ -1715,7 +1771,7 @@ index 997b0af..8d21115 100644
  static void Menu_loop(void) {
  
  	LOG_info("Entering Menu render= %i - rendering= %i\n",render,rendering);fflush(stdout);
-@@ -5644,151 +5738,8 @@ static void Menu_loop(void) {
+@@ -5644,151 +5757,8 @@ static void Menu_loop(void) {
  		PWR_update(&dirty, &show_setting, Menu_beforeSleep, Menu_afterSleep);
  		
  		if (dirty) {
@@ -1723,8 +1779,7 @@ index 997b0af..8d21115 100644
 -			
 -			SDL_BlitSurface(backing, NULL, screen, NULL);
 -			SDL_BlitSurface(menu.overlay, NULL, screen, NULL);
-+			Menu_drawPause(screen, backing, rom_name, selected, show_setting, disc_name);
- 
+-
 -			int ox, oy;
 -			int ow = GFX_blitHardwareGroup(screen, show_setting, fancy_mode);
 -			int max_width = screen->w - SCALE1((PADDING - (PADDING*fancy_mode)) * 2) - ow;
@@ -1812,7 +1867,8 @@ index 997b0af..8d21115 100644
 -				});
 -				SDL_FreeSurface(text);
 -			}
--
++			Menu_drawPause(screen, backing, rom_name, selected, show_setting, disc_name);
+ 
 -			// my slot preview enlarged to 384x288 for better see 
 -			if (selected==ITEM_SAVE || selected==ITEM_LOAD) {
 -				#define WINDOW_RADIUS 4 // TODO: this logic belongs in blitRect?
@@ -1868,7 +1924,7 @@ index 997b0af..8d21115 100644
  			GFX_flip(screen);
  			GFX_pan();
  			dirty = 0;
-@@ -6090,7 +6041,18 @@ int main(int argc , char* argv[]) {
+@@ -6090,7 +6060,18 @@ int main(int argc , char* argv[]) {
  	sched_setaffinity(0, sizeof(cpu_set_t), &maint);
  	currentmaincpu = sched_getcpu();
  	LOG_info("MAIN THREAD MOVED TO CPU %i\n", currentmaincpu);
@@ -1887,7 +1943,7 @@ index 997b0af..8d21115 100644
  		GFX_startFrame();
  		if (has_pending_opt_change == 1) {
  			has_pending_opt_change = 0;
-@@ -6127,7 +6089,9 @@ int main(int argc , char* argv[]) {
+@@ -6127,7 +6108,9 @@ int main(int argc , char* argv[]) {
  		}
  		
  		if (show_menu) { 
@@ -1897,7 +1953,7 @@ index 997b0af..8d21115 100644
  			has_pending_opt_change = config.core.changed;
  			resetFPSCounter();
  			chooseSyncRef();
-@@ -6170,6 +6134,7 @@ int main(int argc , char* argv[]) {
+@@ -6170,6 +6153,7 @@ int main(int argc , char* argv[]) {
  		}
  	}
  	
@@ -2615,10 +2671,51 @@ index 6fcba42..fe5b8e9 100644
  						/* end for boxart and save state preview window, now print the text and the buttons */
  				}
 diff --git a/workspace/m21/platform/platform.c b/workspace/m21/platform/platform.c
-index ab95383..65ff67f 100644
+index ab95383..d1a3f25 100644
 --- a/workspace/m21/platform/platform.c
 +++ b/workspace/m21/platform/platform.c
-@@ -1018,9 +1018,17 @@ SDL_Surface* PLAT_initVideo(void) {
+@@ -47,6 +47,12 @@
+ #define NUM_INPUTS 2
+ 
+ static int inputs[NUM_INPUTS] = {-1};
++// separate button state of the built-in pad and the external pad (used to make the external pad "player 2")
++static uint32_t pad_int_mask = 0;
++static uint32_t pad_ext_mask = 0;
++uint32_t PLAT_getInternalButtons(void) { return pad_int_mask; }
++uint32_t PLAT_getExternalButtons(void) { return pad_ext_mask; }
++
+ 
+ void PLAT_initInput(void) {
+ 	LOG_info("PLAT_initInput\n");
+@@ -94,6 +100,7 @@ void PLAT_initInput(void) {
+ 
+ void PLAT_quitInput(void) {
+ 	LOG_info("PLAT_quitInput\n");
++	pad_int_mask = pad_ext_mask = 0;
+ 	for (int i=0; i<NUM_INPUTS; i++) {
+ 		if (inputs[i]>=0) {
+ 			close(inputs[i]);
+@@ -178,6 +185,7 @@ void PLAT_pollInput(void) {
+ 							//LOG_info("SEL+START event detected, generating MENU event stause: %d\n", pressed);fflush(stdout);
+ 							btn = BTN_MENU;  id = BTN_ID_MENU; 
+ 							selectstartlaststatus[i]=1; 
++							if (i==0) pad_int_mask &= ~(BTN_SELECT|BTN_START); else pad_ext_mask &= ~(BTN_SELECT|BTN_START);
+ 							pad.is_pressed		&= ~BTN_SELECT; // unset
+ 							pad.just_repeated	&= ~BTN_SELECT; // unset
+ 							pad.just_released_short &= ~BTN_SELECT; // unset
+@@ -287,6 +295,11 @@ void PLAT_pollInput(void) {
+ 			}
+ 			if (btn==BTN_NONE) continue;
+ 
++			if (btn!=BTN_MENU && btn!=BTN_POWEROFF && btn!=BTN_PLUS && btn!=BTN_MINUS) {
++				uint32_t* mask = (i==0) ? &pad_int_mask : &pad_ext_mask;
++				if (pressed) *mask |= btn; else *mask &= ~btn;
++			}
++
+ 			if (!pressed) {
+ 				if (pad.is_pressed & btn) {
+ 					if ((tick - pad.begin_time[id]) > PAD_REPEAT_DELAY) {
+@@ -1018,9 +1031,17 @@ SDL_Surface* PLAT_initVideo(void) {
  	return vid.screen;
  }
  
